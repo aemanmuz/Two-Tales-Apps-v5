@@ -162,7 +162,7 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 .enquiry-panel{background:color-mix(in srgb,var(--pri) 5%,var(--card));border:1px dashed var(--bd);border-radius:16px;padding:14px;margin-bottom:16px}
 .enquiry-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px}
 .enquiry-head h3{margin:0}
-.enquiry-shell{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.enquiry-shell{font-family:inherit}
 .enquiry-tools{display:grid;grid-template-columns:auto auto minmax(180px,1fr) auto;gap:8px;align-items:end;margin-bottom:10px}
 .enquiry-tools label{margin:0}
 .enquiry-tools input{margin:0}
@@ -214,8 +214,8 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 
 <script>
 /* ===== SUPABASE CONFIG: fill both values before opening the app ===== */
-const SUPABASE_URL = 'https://hntdmbezophnnqjycxns.supabase.co';      // e.g. https://xxxx.supabase.co
-const SUPABASE_KEY = 'sb_publishable_Nn7dC0a9TIq7P6Pnwb7y7A_g0m0PnCW';      // anon public key
+const SUPABASE_URL = '';      // e.g. https://xxxx.supabase.co
+const SUPABASE_KEY = '';      // anon public key
 /* Public anon/publishable key only. NEVER paste the Supabase service_role key. */
 
 const $ = s => document.querySelector(s);
@@ -967,10 +967,45 @@ function customerSearchMatches(){
   const key = customerNameKey(raw);
   return db.customers.filter(c => customerNameKey(c.name).includes(key));
 }
-function setCustSearchMode(mode){ custSearchMode = mode === 'phone' ? 'phone' : 'name'; custSearchSelected = ''; go('cust'); }
-function updateCustSearch(value){ custSearchQuery = value; custSearchSelected = ''; go('cust'); }
-function clearCustSearch(){ custSearchQuery = ''; custSearchSelected = ''; go('cust'); }
-function pickCustomerSearch(id){ custSearchSelected = String(id); go('cust'); }
+function setCustSearchMode(mode){
+  custSearchMode = mode === 'phone' ? 'phone' : 'name';
+  custSearchQuery = ''; custSearchSelected = '';
+  go('cust');
+  $('#cust-search-input')?.focus({ preventScroll:true });
+}
+function customerMatchLabel(){
+  const query = String(custSearchQuery || '').trim();
+  const count = query ? customerSearchMatches().length : 0;
+  return query ? `${count} match${count === 1 ? '' : 'es'}` : 'Ready to search';
+}
+function updateCustSearch(value){
+  // Keep the current input DOM node and its caret/focus in place while typing.
+  // Rebuilding the whole Customers page here caused the one-character search bug.
+  custSearchQuery = value;
+  custSearchSelected = '';
+  const results = $('#cust-search-results');
+  if (results) results.innerHTML = enquiryResultsMarkup();
+  const badge = $('#cust-search-count');
+  if (badge) badge.textContent = customerMatchLabel();
+}
+function clearCustSearch(){
+  custSearchQuery = ''; custSearchSelected = '';
+  const input = $('#cust-search-input');
+  if (input) { input.value = ''; input.focus({ preventScroll:true }); }
+  updateCustSearch('');
+}
+function pickCustomerSearch(id){
+  const customer = db.customers.find(c => String(c.id) === String(id));
+  if (!customer) return;
+  // The main customer table may select someone outside the current search.
+  // Set a matching query so the detail panel can be shown reliably.
+  if (!customerSearchMatches().some(c => String(c.id) === String(id))) {
+    custSearchMode = 'name';
+    custSearchQuery = customer.name;
+  }
+  custSearchSelected = String(id);
+  go('cust');
+}
 function enquiryCustomer(){
   const matches = customerSearchMatches();
   let selected = db.customers.find(c => String(c.id) === String(custSearchSelected));
@@ -978,7 +1013,7 @@ function enquiryCustomer(){
   if(selected && !matches.some(c => String(c.id) === String(selected.id)) && String(custSearchQuery || '').trim()) selected = null;
   return { matches, selected };
 }
-function enquirySection(){
+function enquiryResultsMarkup(){
   const query = String(custSearchQuery || '').trim();
   const { matches, selected } = enquiryCustomer();
   const selectedOrders = selected ? db.orders.filter(o => belongsToCustomer(o, selected)).slice().reverse() : [];
@@ -1012,15 +1047,17 @@ function enquirySection(){
       <div class="row"><button class="btn" onclick="custOrders(${selected.id})">Open full orders window</button><button class="btn" onclick="editC(${selected.id})">Edit customer</button></div>
     </div>`
     : '';
-  return `<div class="enquiry-panel"><div class="enquiry-head"><div><h3>Customer Sales Enquiry</h3><p class="enquiry-tip">Inspired by your sales enquiry reference: search an <b>existing customer</b> by name or phone, then review their purchase history and status.</p></div><span class="tag">${query ? `${matches.length} match${matches.length === 1 ? '' : 'es'}` : 'Ready to search'}</span></div>
+  return `${resultsTable}${detail}`;
+}
+function enquirySection(){
+  return `<div class="enquiry-panel"><div class="enquiry-head"><div><h3>Customer Sales Enquiry</h3><p class="enquiry-tip">Search an existing customer by name or phone to review their sales history and status.</p></div><span id="cust-search-count" class="tag">${customerMatchLabel()}</span></div>
     <div class="enquiry-tools">
       <button class="btn ${custSearchMode === 'name' ? 'p' : ''}" onclick="setCustSearchMode('name')">Search by name</button>
       <button class="btn ${custSearchMode === 'phone' ? 'p' : ''}" onclick="setCustSearchMode('phone')">Search by phone</button>
       <label>${custSearchMode === 'phone' ? 'Phone' : 'Customer name'}<input id="cust-search-input" type="search" value="${esc(custSearchQuery)}" placeholder="${custSearchMode === 'phone' ? 'e.g. 0123456789' : 'e.g. Ain'}" oninput="updateCustSearch(this.value)"></label>
       <button class="btn" onclick="clearCustSearch()">Clear</button>
     </div>
-    ${resultsTable}
-    ${detail}
+    <div id="cust-search-results">${enquiryResultsMarkup()}</div>
   </div>`;
 }
 function cust() {
