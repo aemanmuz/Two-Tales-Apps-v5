@@ -159,6 +159,16 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 .mix-track span{height:100%;background:var(--pri)}
 .ana-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
 .ana-row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--bd)}
+.staff-note{font-size:12px;line-height:1.6;margin:8px 0 12px}
+.staff-report-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+.staff-report-form label{margin:0}
+.staff-report-form .full{grid-column:1/-1}
+.staff-report-form textarea{min-height:120px;resize:vertical}
+.staff-report-form textarea:focus{transform:none}
+.staff-report-filter{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.staff-report-filter label{min-width:180px}
+.staff-report-attachment{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+@media(max-width:650px){.staff-report-form{grid-template-columns:1fr}.staff-report-form .full{grid-column:auto}}
 .enquiry-panel{background:color-mix(in srgb,var(--pri) 5%,var(--card));border:1px dashed var(--bd);border-radius:16px;padding:14px;margin-bottom:16px}
 .enquiry-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px}
 .enquiry-head h3{margin:0}
@@ -202,7 +212,7 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 
 <nav><div class="brand"><b>Two Tales</b><small>Business Admin</small></div>
 <a data-p="dash"><span class="ic">◈</span>Dashboard</a><a data-p="pos"><span class="ic">❖</span>Point of Sales</a><a data-p="products"><span class="ic">◇</span>Products</a><a data-p="orders"><span class="ic">☰</span>Orders &amp; Sales</a><a data-p="cal"><span class="ic">▦</span>Order Calendar</a>
-<a data-p="gifts"><span class="ic">🎁</span> Gifts &amp; Rewards</a><a data-p="vouchers"><span class="ic">⌁</span> Vouchers</a><a data-p="analytics"><span class="ic">▥</span>Analytics</a><a data-p="inv"><span class="ic">⬡</span>Inventory</a><a data-p="staff"><span class="ic">♙</span>Staff</a><a data-p="cust"><span class="ic">☺</span>Customers</a><a data-p="rep"><span class="ic">✦</span>Reports</a>
+<a data-p="gifts"><span class="ic">🎁</span> Gifts &amp; Rewards</a><a data-p="vouchers"><span class="ic">⌁</span> Vouchers</a><a data-p="analytics"><span class="ic">▥</span>Analytics</a><a data-p="inv"><span class="ic">⬡</span>Inventory</a><a data-p="staff"><span class="ic">♙</span>Staff</a><a data-p="staffReports"><span class="ic">✎</span>Staff Reports</a><a data-p="cust"><span class="ic">☺</span>Customers</a><a data-p="rep"><span class="ic">✦</span>Reports</a>
 <div style="margin-top:auto"><button class="btn theme" onclick="toggleTheme()"><span id="tic">☾</span><em style="font-style:normal" id="tlb">Theme</em></button>
 <div id="cloud-status" style="font-size:11px;line-height:1.5;color:var(--mut);padding:8px 4px" role="status">Cloud: connecting…</div>
 <button class="btn" style="width:100%;margin:2px 0" onclick="refreshCloud()">↻ Refresh cloud data</button>
@@ -214,8 +224,8 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 
 <script>
 /* ===== SUPABASE CONFIG: fill both values before opening the app ===== */
-const SUPABASE_URL = 'https://hntdmbezophnnqjycxns.supabase.co';      // e.g. https://xxxx.supabase.co
-const SUPABASE_KEY = 'sb_publishable_Nn7dC0a9TIq7P6Pnwb7y7A_g0m0PnCW';      // anon public key
+const SUPABASE_URL = '';      // e.g. https://xxxx.supabase.co
+const SUPABASE_KEY = '';      // anon public key
 /* Public anon/publishable key only. NEVER paste the Supabase service_role key. */
 
 const $ = s => document.querySelector(s);
@@ -228,7 +238,7 @@ let lastGeneratedId = 0;
 function uid() {
   const used = new Set();
   if (typeof db !== 'undefined' && db) {
-    for (const key of ['products','orders','customers','inventory','cash','staff','gifts','giftRedemptions','vouchers']) {
+    for (const key of ['products','orders','customers','inventory','cash','staff','gifts','giftRedemptions','vouchers','voucherClaims','staffReports']) {
       for (const item of db[key] || []) {
         if (item.id != null) used.add(String(item.id));
         for (const variant of item.variants || []) if (variant.id != null) used.add(String(variant.id));
@@ -251,11 +261,11 @@ function duplicateCustomerIds(data) {
   return [...duplicates];
 }
 const K = 'shoppos_db'; // Legacy browser-only data, offered for one-time migration.
-const emptyDb = () => ({products:[],orders:[],customers:[],inventory:[],cash:[],staff:[],gifts:[],giftRedemptions:[],vouchers:[],voucherClaims:[]});
+const emptyDb = () => ({products:[],orders:[],customers:[],inventory:[],cash:[],staff:[],gifts:[],giftRedemptions:[],vouchers:[],voucherClaims:[],staffReports:[]});
 function upgradeDb(raw) {
   const value = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const result = {...emptyDb(),...value};
-  for (const a of ['products','orders','customers','inventory','cash','staff','gifts','giftRedemptions','vouchers','voucherClaims'])
+  for (const a of ['products','orders','customers','inventory','cash','staff','gifts','giftRedemptions','vouchers','voucherClaims','staffReports'])
     if (!Array.isArray(result[a])) result[a] = [];
   result.gifts.forEach(g => { if (!Array.isArray(g.variants)) g.variants=[]; });
   result.products.forEach(p => {
@@ -503,7 +513,7 @@ const qtyOf = o => o.items.reduce((a, i) => a + i.qty, 0);
 const costOf = o => o.items.reduce((a, i) => a + i.qty * (i.cost || 0), 0);
 
 /* ---------- navigation ---------- */
-const views = { dash, pos, products, gifts, vouchers, orders, cal: calendar, analytics, inv, staff, cust, rep };
+const views = { dash, pos, products, gifts, vouchers, orders, cal: calendar, analytics, inv, staff, staffReports, cust, rep };
 function go(p) {
   if (!cloudReady) return;
   const same = started && p === page;   // refresh of the same page -> no replayed entrance animation
@@ -948,6 +958,107 @@ function deleteStaff(id) {
   db.staff = db.staff.filter(s => s.id !== id);
   if (String(activeSeller) === String(id)) { activeSeller = ''; localStorage.removeItem('tt_active_seller'); }
   save(); go('staff');
+}
+
+/* ---------- staff reports & suggestions (shared business state) ---------- */
+// Reports are not confidential. Every account with access to this business state can view and edit them.
+let staffReportFilter = 'All';
+let staffReportSubmitting = false;
+const staffReportStatuses = ['Open','In Progress','Resolved'];
+const staffReportCategories = ['Problem / Issue','Improvement Idea','Feature Request','General Feedback'];
+const reportDate = iso => { const date = new Date(iso || ''); return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('en-MY',{dateStyle:'medium',timeStyle:'short'}); };
+function staffReports(){
+  const data = db.staffReports.slice().sort((a,b) => String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
+  const shown = staffReportFilter === 'All' ? data : data.filter(r => r.status === staffReportFilter);
+  const active = db.staff.find(s => String(s.id) === String(activeSeller));
+  const staffOptions = db.staff.filter(s => s.status === 'Active' || String(s.id) === String(activeSeller));
+  const numbers = Object.fromEntries(staffReportStatuses.map(x => [x, data.filter(r => r.status === x).length]));
+  return `<h2>Staff Reports & Suggestions</h2>
+    <div class="cards"><div class="card">Total reports<b>${data.length}</b></div><div class="card">Open<b>${numbers.Open||0}</b></div><div class="card">In Progress<b>${numbers['In Progress']||0}</b></div><div class="card">Resolved<b>${numbers.Resolved||0}</b></div></div>
+    <div class="card"><h3>Write a staff report</h3>
+      <p class="mut staff-note">Record problems, staff suggestions, company improvements or feature requests. All users who can access this business app can read these reports; please avoid personal or confidential information.</p>
+      <div class="staff-report-form">
+        <label>Submitted by<select id="sr-staff" onchange="toggleStaffReportName()">
+          <option value="">— Select registered staff —</option>
+          ${staffOptions.map(st=>`<option value="${esc(st.id)}" ${String(st.id)===String(active?.id)?'selected':''}>${esc(st.name)}</option>`).join('')}
+          <option value="manual">Other / enter a name</option></select></label>
+        <label id="sr-manual-wrap" style="display:none">Your name<input id="sr-manual" maxlength="80" placeholder="Enter staff name"></label>
+        <label>Report category<select id="sr-category">${staffReportCategories.map(c=>`<option>${esc(c)}</option>`).join('')}</select></label>
+        <label>Priority<select id="sr-priority"><option>Normal</option><option>Low</option><option>High</option></select></label>
+        <label class="full">Subject / title<input id="sr-title" maxlength="120" placeholder="e.g. Need easier customer search"></label>
+        <label class="full">Describe the problem, suggestion or request<textarea id="sr-details" maxlength="4000" placeholder="What happened, or what should be improved? Include useful details so the team can follow up."></textarea></label>
+        <label class="full">Suggested solution or next step (optional)<textarea id="sr-next" maxlength="2000" style="min-height:76px" placeholder="What would you recommend?"></textarea></label>
+      </div>
+      <div class="row"><button class="btn p" id="sr-submit" onclick="submitStaffReport()">Submit report</button><span class="mut" style="font-size:12px">Saved with the existing cloud business records.</span></div>
+    </div>
+    <div class="card"><div class="staff-report-filter"><h3 style="margin-right:auto">Report history</h3>
+      <label>Show status<select onchange="staffReportFilter=this.value;go('staffReports')">${['All',...staffReportStatuses].map(st=>`<option ${staffReportFilter===st?'selected':''}>${st}</option>`).join('')}</select></label>
+      <button class="btn" onclick="exportStaffReports()">Export CSV</button>
+    </div>
+    ${tbl(['Date','Staff','Category','Subject','Priority','Status','Actions'],shown.map(r=>[
+      esc(reportDate(r.createdAt)),esc(r.staffName||'—'),esc(r.category||'—'),esc(r.title||'—'),esc(r.priority||'Normal'),
+      `<select aria-label="Report status" onchange="setStaffReportStatus(${Number(r.id)},this.value)">${staffReportStatuses.map(st=>`<option ${r.status===st?'selected':''}>${st}</option>`).join('')}</select>`,
+      `<button class="btn" onclick="viewStaffReport(${Number(r.id)})">View details</button>`
+    ]))}</div>`;
+}
+function toggleStaffReportName(){
+  const manual = $('#sr-staff')?.value === 'manual';
+  const wrap = $('#sr-manual-wrap');
+  if(wrap) wrap.style.display = manual ? 'block' : 'none';
+}
+async function submitStaffReport(){
+  if(staffReportSubmitting) return;
+  const staffValue = $('#sr-staff')?.value || '';
+  const staff = db.staff.find(s => String(s.id) === staffValue);
+  const staffName = staffValue === 'manual' ? ($('#sr-manual')?.value || '').trim() : (staff?.name || '');
+  const category = $('#sr-category')?.value || '';
+  const priority = $('#sr-priority')?.value || 'Normal';
+  const title = ($('#sr-title')?.value || '').trim();
+  const details = ($('#sr-details')?.value || '').trim();
+  const nextStep = ($('#sr-next')?.value || '').trim();
+  if(!cloudReady || cloudFailed) return alert('Cloud is not ready. Please reconnect before submitting a report.');
+  if(!staffName) return alert('Select a staff member or enter a name.');
+  if(!staffReportCategories.includes(category) || !['Low','Normal','High'].includes(priority)) return alert('Invalid category or priority.');
+  if(!title || !details) return alert('Please enter both a report title and description.');
+  if(staffName.length>80 || title.length>120 || details.length>4000 || nextStep.length>2000) return alert('Report text is too long.');
+  const submit = $('#sr-submit');
+  staffReportSubmitting = true;
+  if(submit){submit.disabled=true;submit.textContent='Saving…';}
+  const now = new Date().toISOString();
+  db.staffReports.push({ id:uid(), staffId:staff?.id || null, staffName, category, priority, title, details, nextStep, status:'Open', createdAt:now, updatedAt:now });
+  try {
+    const saved = await save();
+    if(saved){go('staffReports');toast('Staff report saved to cloud');}
+    else alert('The report was not confirmed saved. Check the cloud status and export recovery data before reloading.');
+  } finally { staffReportSubmitting = false; if(submit.isConnected){submit.disabled=false;submit.textContent='Submit report';} }
+}
+function viewStaffReport(id){
+  const r = db.staffReports.find(x => String(x.id) === String(id));
+  if(!r) return alert('Report not found');
+  $('#modal').innerHTML = `<div class="box" style="width:700px">
+    <h3>${esc(r.title)}</h3><p class="mut">${esc(r.category)} · ${esc(r.priority)} priority · ${esc(r.status)} · ${esc(reportDate(r.createdAt))}</p>
+    <p><b>Submitted by:</b> ${esc(r.staffName)}</p>
+    <h3>Report details</h3><div class="staff-report-attachment">${esc(r.details)}</div>
+    <h3 style="margin-top:18px">Suggested next step</h3><div class="staff-report-attachment">${esc(r.nextStep||'No suggestion added.')}</div>
+    <div class="row"><button class="btn" onclick="closeM()">Close</button></div></div>`;
+  $('#modal').style.display = 'flex';
+}
+async function setStaffReportStatus(id,statusValue){
+  const report = db.staffReports.find(r => String(r.id) === String(id));
+  if(!report || !staffReportStatuses.includes(statusValue)) return;
+  if(!cloudReady || cloudFailed) return alert('Cloud is not ready.');
+  if(report.status === statusValue) return;
+  report.status = statusValue;
+  report.updatedAt = new Date().toISOString();
+  const ok = await save();
+  if(ok){go('staffReports');toast('Report status updated');}
+  else alert('Status update was not confirmed saved. Check cloud status and recovery data.');
+}
+function exportStaffReports(){
+  const escapeCsv = value => `"${String(value ?? '').replace(/"/g,'""')}"`;
+  const rows = [['Date','Staff','Category','Subject','Priority','Status','Details','Suggested next step'],
+    ...db.staffReports.map(r => [r.createdAt,r.staffName,r.category,r.title,r.priority,r.status,r.details,r.nextStep])];
+  dl('two-tales-staff-reports.csv',rows.map(row => row.map(escapeCsv).join(',')).join('\r\n'),'text/csv');
 }
 
 /* ---------- customers ---------- */
