@@ -159,6 +159,22 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 .mix-track span{height:100%;background:var(--pri)}
 .ana-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
 .ana-row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--bd)}
+.enquiry-panel{background:color-mix(in srgb,var(--pri) 5%,var(--card));border:1px dashed var(--bd);border-radius:16px;padding:14px;margin-bottom:16px}
+.enquiry-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px}
+.enquiry-head h3{margin:0}
+.enquiry-shell{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.enquiry-tools{display:grid;grid-template-columns:auto auto minmax(180px,1fr) auto;gap:8px;align-items:end;margin-bottom:10px}
+.enquiry-tools label{margin:0}
+.enquiry-tools input{margin:0}
+.enquiry-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
+.enquiry-stat{background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:10px 12px}
+.enquiry-stat b{display:block;font-size:19px;margin-top:4px;color:var(--tx)}
+.enquiry-tip{font-size:12px;line-height:1.6;color:var(--mut);margin:0 0 8px}
+.enquiry-selected{border-top:1px dashed var(--bd);margin-top:14px;padding-top:14px}
+.enquiry-title{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.enquiry-title .tag{background:color-mix(in srgb,var(--pri) 12%,var(--bd))}
+.enquiry-empty{padding:16px;border:1px dashed var(--bd);border-radius:14px;color:var(--mut);background:color-mix(in srgb,var(--bg) 80%,transparent)}
+@media(max-width:760px){.enquiry-tools{grid-template-columns:1fr 1fr}.enquiry-tools label:nth-child(3){grid-column:1/-1}.enquiry-tools .btn:last-child{grid-column:1/-1}}
 @media print{body>*:not(#print-root){display:none!important}#print-root{display:block!important;position:static!important}#print-root .receipt{max-width:80mm;width:80mm;margin:0;padding:5mm;box-shadow:none} @page{size:80mm auto;margin:0}}
 /* theme toggle, toast, confetti */
 .theme{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin:2px 0 8px}
@@ -198,8 +214,8 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 
 <script>
 /* ===== SUPABASE CONFIG: fill both values before opening the app ===== */
-const SUPABASE_URL = 'https://hntdmbezophnnqjycxns.supabase.co';      // e.g. https://xxxx.supabase.co
-const SUPABASE_KEY = 'sb_publishable_Nn7dC0a9TIq7P6Pnwb7y7A_g0m0PnCW';      // anon public key
+const SUPABASE_URL = '';      // e.g. https://xxxx.supabase.co
+const SUPABASE_KEY = '';      // anon public key
 /* Public anon/publishable key only. NEVER paste the Supabase service_role key. */
 
 const $ = s => document.querySelector(s);
@@ -937,11 +953,81 @@ function deleteStaff(id) {
 /* ---------- customers ---------- */
 // Match modern POS records by stable customer ID and legacy orders by customer name.
 const belongsToCustomer = (o,c) => o.customerId != null ? String(o.customerId)===String(c.id) : (o.customer===c.name && db.customers.filter(x=>x.name===c.name).length===1);
+let custSearchMode = 'name', custSearchQuery = '', custSearchSelected = '';
+const customerPhoneKey = v => String(v || '').replace(/\D+/g, '');
+const customerNameKey = v => String(v || '').trim().toLowerCase();
+function customerSearchMatches(){
+  const raw = String(custSearchQuery || '').trim();
+  if(!raw) return [];
+  if(custSearchMode === 'phone'){
+    const key = customerPhoneKey(raw);
+    if(!key) return [];
+    return db.customers.filter(c => customerPhoneKey(c.phone).includes(key));
+  }
+  const key = customerNameKey(raw);
+  return db.customers.filter(c => customerNameKey(c.name).includes(key));
+}
+function setCustSearchMode(mode){ custSearchMode = mode === 'phone' ? 'phone' : 'name'; custSearchSelected = ''; go('cust'); }
+function updateCustSearch(value){ custSearchQuery = value; custSearchSelected = ''; go('cust'); }
+function clearCustSearch(){ custSearchQuery = ''; custSearchSelected = ''; go('cust'); }
+function pickCustomerSearch(id){ custSearchSelected = String(id); go('cust'); }
+function enquiryCustomer(){
+  const matches = customerSearchMatches();
+  let selected = db.customers.find(c => String(c.id) === String(custSearchSelected));
+  if(!selected && matches.length === 1) selected = matches[0];
+  if(selected && !matches.some(c => String(c.id) === String(selected.id)) && String(custSearchQuery || '').trim()) selected = null;
+  return { matches, selected };
+}
+function enquirySection(){
+  const query = String(custSearchQuery || '').trim();
+  const { matches, selected } = enquiryCustomer();
+  const selectedOrders = selected ? db.orders.filter(o => belongsToCustomer(o, selected)).slice().reverse() : [];
+  const soldOrders = selectedOrders.filter(sold);
+  const resultsTable = query
+    ? (matches.length
+      ? tbl(['Name','Phone','Orders','Total spent','Points',''], matches.map(c => {
+          const os = db.orders.filter(o => belongsToCustomer(o, c) && sold(o));
+          return [esc(c.name), esc(c.phone || '—'), os.length, spentCell(c, os), `<b>${customerPoints(c)}</b>`, `<button class="btn p" onclick="pickCustomerSearch(${c.id})">View sales</button>`];
+        }))
+      : `<div class="enquiry-empty">No existing member matched this ${custSearchMode === 'phone' ? 'phone number' : 'name'}.</div>`)
+    : `<div class="enquiry-empty">Search an existing member by <b>${custSearchMode === 'phone' ? 'phone number' : 'name'}</b> to view their sales enquiry.</div>`;
+  const detail = selected ? `
+    <div class="enquiry-selected enquiry-shell">
+      <div class="enquiry-title"><h3>Detailed Customer Sales Enquiry</h3><span class="tag">Member ID: ${esc(selected.id)}</span></div>
+      <div class="enquiry-meta">
+        <div class="enquiry-stat"><span class="mut">Customer</span><b>${esc(selected.name)}</b></div>
+        <div class="enquiry-stat"><span class="mut">Phone</span><b>${esc(selected.phone || '—')}</b></div>
+        <div class="enquiry-stat"><span class="mut">Total Spent</span><b>${spentCell(selected, soldOrders)}</b></div>
+        <div class="enquiry-stat"><span class="mut">Points Available</span><b>${customerPoints(selected)}</b></div>
+      </div>
+      ${tbl(['Order','Sold','Items','Sale Amt','Paid','Owing','Sale Stat'], selectedOrders.map(o => [
+        o.no,
+        esc(o.date || '—'),
+        esc((o.items || []).map(i => `${i.name} x${i.qty}`).join(', ') || '—'),
+        RM(o.total),
+        RM(o.paid),
+        RM(Math.max(0, Number(o.total || 0) - Number(o.paid || 0))),
+        tag(o.status)
+      ]))}
+      <div class="row"><button class="btn" onclick="custOrders(${selected.id})">Open full orders window</button><button class="btn" onclick="editC(${selected.id})">Edit customer</button></div>
+    </div>`
+    : '';
+  return `<div class="enquiry-panel"><div class="enquiry-head"><div><h3>Customer Sales Enquiry</h3><p class="enquiry-tip">Inspired by your sales enquiry reference: search an <b>existing customer</b> by name or phone, then review their purchase history and status.</p></div><span class="tag">${query ? `${matches.length} match${matches.length === 1 ? '' : 'es'}` : 'Ready to search'}</span></div>
+    <div class="enquiry-tools">
+      <button class="btn ${custSearchMode === 'name' ? 'p' : ''}" onclick="setCustSearchMode('name')">Search by name</button>
+      <button class="btn ${custSearchMode === 'phone' ? 'p' : ''}" onclick="setCustSearchMode('phone')">Search by phone</button>
+      <label>${custSearchMode === 'phone' ? 'Phone' : 'Customer name'}<input id="cust-search-input" type="search" value="${esc(custSearchQuery)}" placeholder="${custSearchMode === 'phone' ? 'e.g. 0123456789' : 'e.g. Ain'}" oninput="updateCustSearch(this.value)"></label>
+      <button class="btn" onclick="clearCustSearch()">Clear</button>
+    </div>
+    ${resultsTable}
+    ${detail}
+  </div>`;
+}
 function cust() {
-  return `<h2>Customer History</h2><div class="card"><div class="row"><button class="btn p" onclick="editC()">+ Add customer</button><button class="btn" onclick="impC()">Import CSV</button><button class="btn" onclick="expC()">Export CSV</button></div>${bulk('customers')}
+  return `<h2>Customer History</h2>${enquirySection()}<div class="card"><div class="row"><button class="btn p" onclick="editC()">+ Add customer</button><button class="btn" onclick="impC()">Import CSV</button><button class="btn" onclick="expC()">Export CSV</button></div>${bulk('customers')}
   ${tbl(['Name', 'Phone', 'Orders', 'Total spent', 'Points', 'Notes', 'Since', ''], db.customers.map(c => {
     const os = db.orders.filter(o => belongsToCustomer(o, c) && sold(o));
-    return [esc(c.name), esc(c.phone), os.length, spentCell(c, os), `<b>${customerPoints(c)}</b>`, esc(c.notes), esc(c.since), `<button class="btn" onclick="custOrders(${c.id})">Orders</button> <button class="btn" onclick="editC(${c.id})">Edit</button> <button class="btn d" onclick="del('customers',${c.id})">Remove</button>`];
+    return [esc(c.name), esc(c.phone), os.length, spentCell(c, os), `<b>${customerPoints(c)}</b>`, esc(c.notes), esc(c.since), `<button class="btn" onclick="custOrders(${c.id})">Orders</button> <button class="btn" onclick="pickCustomerSearch(${c.id})">Search view</button> <button class="btn" onclick="editC(${c.id})">Edit</button> <button class="btn d" onclick="del('customers',${c.id})">Remove</button>`];
   }), { a: 'customers', ids: db.customers.map(c => c.id) })}</div>`;
 }
 // Show paid amounts for recorded non-cancelled orders, plus optional historical opening balance.
@@ -964,7 +1050,7 @@ const editOFor = cid => editO(undefined, db.customers.find(c => c.id === cid).na
 function custOrders(id) {
   const c = db.customers.find(x => x.id === id); if (!c) return; ctxCust = id;
   const os = db.orders.filter(o => belongsToCustomer(o, c)).slice().reverse();
-  $('#modal').innerHTML = `<div class="box" style="width:780px"><h3>${esc(c.name)} - orders</h3><p class="mut">Total spent: ${spentCell(c, os.filter(sold))} · Points available: <b>${customerPoints(c)}</b> (1 pt = RM0.10)</p>
+  $('#modal').innerHTML = `<div class="box" style="width:780px"><h3>${esc(c.name)} - orders</h3><p class="mut">Total spent: ${spentCell(c, os.filter(sold))} · Points available: <b>${customerPoints(c)}</b></p>
   ${tbl(['#', 'Date', 'Seller', 'Items', 'Total', 'Paid', 'Status', ''], os.map(o => [o.no, o.date, esc(sellerName(o)), esc(o.items.map(i => i.name + ' x' + i.qty).join(', ')), RM(o.total), RM(o.paid), tag(o.status), `<button class="btn" onclick="editO(${o.id})">Edit</button>`]))}
   <div class="row"><button class="btn p" onclick="editOFor(${c.id})">+ New order</button><button class="btn" onclick="closeM()">Close</button></div></div>`;
   $('#modal').style.display = 'flex';
