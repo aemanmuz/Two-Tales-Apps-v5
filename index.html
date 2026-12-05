@@ -185,6 +185,26 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 .enquiry-title .tag{background:color-mix(in srgb,var(--pri) 12%,var(--bd))}
 .enquiry-empty{padding:16px;border:1px dashed var(--bd);border-radius:14px;color:var(--mut);background:color-mix(in srgb,var(--bg) 80%,transparent)}
 @media(max-width:760px){.enquiry-tools{grid-template-columns:1fr 1fr}.enquiry-tools label:nth-child(3){grid-column:1/-1}.enquiry-tools .btn:last-child{grid-column:1/-1}}
+/* V3.4 - member lookup and quick registration (original site fonts/colors) */
+.pos-member-lookup{padding:12px;border:1px solid var(--bd);background:color-mix(in srgb,var(--pri) 5%,var(--card));border-radius:14px;margin:10px 0}
+.pos-member-lookup label{margin:0 0 7px}
+.pos-member-results{margin-top:8px;max-height:230px;overflow:auto;border:1px solid var(--bd);border-radius:10px;background:var(--card)}
+.pos-member-hit{display:flex;width:100%;border:0;border-bottom:1px solid var(--bd);background:transparent;padding:10px 12px;gap:12px;justify-content:space-between;align-items:center;color:var(--tx);font:inherit;text-align:left;cursor:pointer}
+.pos-member-hit:last-child{border-bottom:none}
+.pos-member-hit:hover,.pos-member-hit:focus-visible{background:color-mix(in srgb,var(--pri) 12%,var(--card));outline:0}
+.pos-member-hit span{min-width:0;overflow-wrap:anywhere}
+.pos-member-hit small{color:var(--mut);font-size:11px;white-space:nowrap}
+.pos-member-selected{padding:11px 12px;border:1px solid var(--bd);border-radius:12px;background:var(--okbg);margin:10px 0}
+.pos-member-selected .row{justify-content:space-between;margin:0}
+.pos-member-selected small{display:block;margin-top:4px;color:var(--mut)}
+.pos-member-empty{color:var(--mut);font-size:12px;padding:12px;line-height:1.6}
+.member-register-box{width:520px;max-width:100%}
+.member-register-box h3{margin:0 0 4px}
+.member-consent{display:flex;align-items:flex-start;gap:10px;padding:12px;background:var(--bg);border:1px solid var(--bd);border-radius:12px;margin:14px 0;color:var(--tx);line-height:1.6;font-size:12px}
+.member-consent .ck{flex:none;margin-top:3px}
+.member-register-note{font-size:12px;color:var(--mut);line-height:1.65}
+.member-error{min-height:16px;color:var(--bad);font-size:12px;margin-top:4px}
+@media(max-width:600px){.pos-member-hit{align-items:flex-start;flex-direction:column;gap:2px}.pos-member-hit small{white-space:normal}}
 @media print{body>*:not(#print-root){display:none!important}#print-root{display:block!important;position:static!important}#print-root .receipt{max-width:80mm;width:80mm;margin:0;padding:5mm;box-shadow:none} @page{size:80mm auto;margin:0}}
 /* theme toggle, toast, confetti */
 .theme{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin:2px 0 8px}
@@ -224,8 +244,8 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 
 <script>
 /* ===== SUPABASE CONFIG: fill both values before opening the app ===== */
-const SUPABASE_URL = 'https://hntdmbezophnnqjycxns.supabase.co';      // e.g. https://xxxx.supabase.co
-const SUPABASE_KEY = 'sb_publishable_Nn7dC0a9TIq7P6Pnwb7y7A_g0m0PnCW';      // anon public key
+const SUPABASE_URL = '';      // e.g. https://xxxx.supabase.co
+const SUPABASE_KEY = '';      // anon public key
 /* Public anon/publishable key only. NEVER paste the Supabase service_role key. */
 
 const $ = s => document.querySelector(s);
@@ -648,6 +668,62 @@ function availableVoucherOptions(customer){
 }
 function chooseVoucher(value){const [id,ref='']=value.split('::');selectedVoucher=id;selectedVoucherClaim=ref;go('pos');}
 
+/* Member selector stays mounted while typing; only the results list changes. */
+let posMemberSearchQuery = '';
+const normalizedMemberPhone = value => {
+  const digits = customerPhoneKey(value);
+  return digits.startsWith('60') && digits.length >= 11 ? '0' + digits.slice(2) : digits;
+};
+function posMemberMatches(){
+  const q = String(posMemberSearchQuery || '').trim().toLowerCase();
+  if (!q) return [];
+  const digits = customerPhoneKey(q);
+  return db.customers.filter(c => {
+    const localPhone = normalizedMemberPhone(c.phone);
+    const internationalPhone = localPhone.startsWith('0') ? '60' + localPhone.slice(1) : localPhone;
+    return customerNameKey(c.name).includes(q) || (digits.length > 0 &&
+      (customerPhoneKey(c.phone).includes(digits) || localPhone.includes(digits) || internationalPhone.includes(digits)));
+  }).slice(0,25);
+}
+function posMemberResultsMarkup(){
+  const q=String(posMemberSearchQuery||'').trim();
+  if(!q) return '<div class="pos-member-empty">Start typing a member name or phone number to find an existing member.</div>';
+  const matches=posMemberMatches();
+  if(!matches.length) return '<div class="pos-member-empty">No matching member. Check the spelling or register a new member below.</div>';
+  return matches.map(c=>`<button type="button" class="pos-member-hit" role="option" onclick="selectPosMember(${c.id})"><span><b>${esc(c.name)}</b><br><small>${esc(c.phone||'No phone recorded')}</small></span><small>${customerPoints(c)} pts</small></button>`).join('');
+}
+function updatePosMemberSearch(value){
+  posMemberSearchQuery=value;
+  const wrap=$('#pos-member-results');
+  if(wrap) wrap.innerHTML=posMemberResultsMarkup(); // Do not rebuild the input: preserve focus/caret.
+}
+function selectPosMember(id){
+  if(retrySale) return posFailure('Verify the pending checkout before changing customer.');
+  const member=db.customers.find(c=>String(c.id)===String(id));
+  if(!member) return alert('Customer not found');
+  cmem=String(member.id); posMemberSearchQuery=''; selectedVoucher='';selectedVoucherClaim='';
+  go('pos');
+}
+function clearPosMember(){
+  if(retrySale) return posFailure('Verify the pending checkout before changing customer.');
+  cmem='';posMemberSearchQuery='';selectedVoucher='';selectedVoucherClaim='';
+  go('pos');
+  $('#pos-member-search')?.focus({preventScroll:true});
+}
+function changePosCustomerType(value){
+  if(retrySale) return posFailure('Verify the pending checkout before changing customer.');
+  ctype=value==='Member'?'Member':'Walk-in';cmem='';posMemberSearchQuery='';
+  selectedVoucher='';selectedVoucherClaim='';go('pos');
+}
+function posMemberMarkup(customer){
+  if(customer) return `<div class="pos-member-selected"><div class="row"><div><strong>✓ ${esc(customer.name)}</strong><small>${esc(customer.phone||'No phone')} · ${customerPoints(customer)} points available</small></div><button type="button" class="btn" onclick="clearPosMember()">Change member</button></div></div>`;
+  return `<div class="pos-member-lookup"><label for="pos-member-search"><strong>Find member by name or phone</strong></label>
+    <input id="pos-member-search" type="search" autocomplete="off" value="${esc(posMemberSearchQuery)}" placeholder="Type name or phone number…" oninput="updatePosMemberSearch(this.value)" aria-controls="pos-member-results" aria-label="Search existing members by name or phone">
+    <div id="pos-member-results" class="pos-member-results" role="listbox">${posMemberResultsMarkup()}</div>
+    <button type="button" class="btn" onclick="openMemberRegistration('pos')">+ Register new member</button>
+  </div>`;
+}
+
 function pos() {
   const due=payable(), chg=(parseFloat(tender)||0)-due;
   const customer=db.customers.find(c=>String(c.id)===String(cmem));
@@ -662,8 +738,8 @@ function pos() {
   <div class="seller-panel"><strong>Sales staff on duty</strong><div class="mut" style="font-size:12px">Required for every checkout.</div>
   <label>Seller<select onchange="changeSeller(this.value)"><option value="">— Select sales staff —</option>${sellerOptions().map(x=>`<option value="${esc(x.id)}" ${String(activeSeller)===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
   ${!db.staff.some(x=>x.status==='Active')?`<p class="mut">No active staff. <button class="btn" onclick="go('staff')">Register staff</button></p>`:''}</div>
-  <label>Customer<select onchange="ctype=this.value;cmem='';selectedVoucher='';selectedVoucherClaim='';go('pos')"><option ${ctype==='Walk-in'?'selected':''}>Walk-in</option><option ${ctype==='Member'?'selected':''}>Member</option></select></label>
-  ${ctype==='Member'?`<label>Select member<select onchange="cmem=this.value;selectedVoucher='';selectedVoucherClaim='';go('pos')"><option value="">— Choose customer —</option>${db.customers.map(c=>`<option value="${esc(c.id)}" ${String(c.id)===String(cmem)?'selected':''}>${esc(c.name)}${c.phone?' · '+esc(c.phone):''}</option>`).join('')}</select></label>
+  <label>Customer<select onchange="changePosCustomerType(this.value)"><option ${ctype==='Walk-in'?'selected':''}>Walk-in</option><option ${ctype==='Member'?'selected':''}>Member</option></select></label>
+  ${ctype==='Member'?`${posMemberMarkup(customer)}
   ${customer?`<div class="loyalty-panel">★ ${esc(customer.name)} · <b>${customerPoints(customer)}</b> points available <small>Earn 1 point per RM1 paid · Redeem for gifts or reward vouchers (not cash)</small></div>`:''}`:''}
   ${tbl(['Item','Qty','Total',''],cart.map((c,i)=>[esc(c.name),`<button class="btn" onclick="qty(${i},-1)">−</button> ${c.qty} <button class="btn" onclick="qty(${i},1)">+</button>`,RM(c.price*c.qty),`<button class="btn d" onclick="if(retrySale){posFailure('Check the pending checkout first')}else{cart.splice(${i},1);go('pos')}">×</button>`]))}
   <div class="bill"><div><span>Subtotal</span><strong>${RM(sub())}</strong></div>
@@ -1061,6 +1137,63 @@ function exportStaffReports(){
   dl('two-tales-staff-reports.csv',rows.map(row => row.map(escapeCsv).join(',')).join('\r\n'),'text/csv');
 }
 
+/* Quick member registration: three required customer-facing inputs only. */
+let memberRegisterBusy=false, memberRegistrationOrigin='cust';
+const membershipTermsVersion='2026-12-membership-v1';
+function openMemberRegistration(origin='cust'){
+  if(!cloudReady||cloudFailed) return alert('Cloud is not ready. Connect before registering a member.');
+  if(retrySale) return posFailure('Verify the pending checkout before registering a member.');
+  memberRegistrationOrigin=origin==='pos'?'pos':'cust';
+  $('#modal').innerHTML=`<div class="box member-register-box">
+    <h3>Two Tales Member Registration</h3>
+    <p class="member-register-note">Register a new member with their name and phone number. Members start with 0 points and earn 1 point per RM1 on eligible completed purchases.</p>
+    <form id="member-register-form" onsubmit="event.preventDefault();registerMember()">
+      <label for="member-reg-name">Full name *<input id="member-reg-name" name="memberName" type="text" autocomplete="name" maxlength="100" required placeholder="Full name"></label>
+      <label for="member-reg-phone">Phone number *<input id="member-reg-phone" name="memberPhone" type="tel" autocomplete="tel" inputmode="tel" maxlength="24" required placeholder="e.g. 0123456789"></label>
+      <label class="member-consent"><input class="ck" id="member-reg-consent" type="checkbox" required><span><b>Terms &amp; conditions *</b><br>I agree to Two Tales collecting and using my name and phone number to manage my membership, link purchases, and administer loyalty points and rewards.</span></label>
+      <p class="member-register-note">Staff should explain these terms to the customer and tick only with their agreement. This text is a starter notice; confirm your company's final membership/privacy terms before live registration.</p>
+      <p id="member-register-error" class="member-error" role="alert"></p>
+      <div class="row"><button class="btn p" id="member-register-submit" type="submit">Register member</button><button class="btn" type="button" onclick="closeM()">Cancel</button></div>
+    </form>
+  </div>`;
+  $('#modal').style.display='flex';
+  $('#member-reg-name')?.focus({preventScroll:true});
+}
+async function registerMember(){
+  if(memberRegisterBusy) return;
+  const name=$('#member-reg-name')?.value.trim().replace(/\s+/g,' ');
+  const phone=$('#member-reg-phone')?.value.trim();
+  const accepted=$('#member-reg-consent')?.checked;
+  const error=$('#member-register-error');
+  const fail=msg=>{ if(error)error.textContent=msg; };
+  fail('');
+  if(!name||name.length<2||name.length>100) return fail('Enter the customer name (2–100 characters).');
+  const digits=customerPhoneKey(phone);
+  if(digits.length<9||digits.length>15) return fail('Enter a valid phone number (9–15 digits).');
+  if(!accepted) return fail('The customer must agree to the membership terms.');
+  if(!cloudReady||cloudFailed) return fail('Cloud is not ready. Please reconnect before registering.');
+  if(db.customers.some(c=>normalizedMemberPhone(c.phone)===normalizedMemberPhone(phone))) return fail('This phone number is already registered. Search for the existing member instead.');
+  memberRegisterBusy=true;
+  const submit=$('#member-register-submit');
+  if(submit){submit.disabled=true;submit.textContent='Saving member…';}
+  try{
+    // Check pending saves before adding to the next cloud snapshot.
+    await cloudQueue;
+    if(cloudFailed) throw new Error('A previous save failed. Export recovery data and reload before continuing.');
+    if(db.customers.some(c=>normalizedMemberPhone(c.phone)===normalizedMemberPhone(phone))) return fail('This phone number is already registered.');
+    const customer={id:uid(),name,phone,since:today(),spent:null,pointsOpening:0,notes:'',termsAccepted:true,termsAcceptedAt:new Date().toISOString(),termsVersion:membershipTermsVersion};
+    db.customers.push(customer);
+    const saved=await save();
+    if(!saved) return fail('Member registration was not confirmed saved. Check cloud status and recovery data before retrying.');
+    const goBack=memberRegistrationOrigin;
+    closeM();
+    if(goBack==='pos'){ctype='Member';cmem=String(customer.id);selectedVoucher='';selectedVoucherClaim='';posMemberSearchQuery='';go('pos');}
+    else {custSearchMode='name';custSearchQuery=customer.name;custSearchSelected=String(customer.id);go('cust');}
+    toast('Member registered successfully');
+  }catch(e){fail('Registration not confirmed: '+e.message);}
+  finally{memberRegisterBusy=false;if(submit?.isConnected){submit.disabled=false;submit.textContent='Register member';}}
+}
+
 /* ---------- customers ---------- */
 // Match modern POS records by stable customer ID and legacy orders by customer name.
 const belongsToCustomer = (o,c) => o.customerId != null ? String(o.customerId)===String(c.id) : (o.customer===c.name && db.customers.filter(x=>x.name===c.name).length===1);
@@ -1172,7 +1305,7 @@ function enquirySection(){
   </div>`;
 }
 function cust() {
-  return `<h2>Customer History</h2>${enquirySection()}<div class="card"><div class="row"><button class="btn p" onclick="editC()">+ Add customer</button><button class="btn" onclick="impC()">Import CSV</button><button class="btn" onclick="expC()">Export CSV</button></div>${bulk('customers')}
+  return `<h2>Customer History</h2><div class="card"><div class="row"><button class="btn p" onclick="openMemberRegistration('cust')">+ Register member</button><span class="mut" style="font-size:12px">Full name · Phone · Terms &amp; conditions</span></div><p class="mut" style="font-size:12px">Simple member sign-up. New members start with 0 points and earn 1 point per RM1 spent.</p></div>${enquirySection()}<div class="card"><div class="row"><button class="btn" onclick="editC()">+ Add / import legacy customer</button><button class="btn" onclick="impC()">Import CSV</button><button class="btn" onclick="expC()">Export CSV</button></div>${bulk('customers')}
   ${tbl(['Name', 'Phone', 'Orders', 'Total spent', 'Points', 'Notes', 'Since', ''], db.customers.map(c => {
     const os = db.orders.filter(o => belongsToCustomer(o, c) && sold(o));
     return [esc(c.name), esc(c.phone), os.length, spentCell(c, os), `<b>${customerPoints(c)}</b>`, esc(c.notes), esc(c.since), `<button class="btn" onclick="custOrders(${c.id})">Orders</button> <button class="btn" onclick="pickCustomerSearch(${c.id})">Search view</button> <button class="btn" onclick="editC(${c.id})">Edit</button> <button class="btn d" onclick="del('customers',${c.id})">Remove</button>`];
