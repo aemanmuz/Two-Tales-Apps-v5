@@ -244,8 +244,8 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 
 <script>
 /* ===== SUPABASE CONFIG: fill both values before opening the app ===== */
-const SUPABASE_URL = 'https://hntdmbezophnnqjycxns.supabase.co';      // e.g. https://xxxx.supabase.co
-const SUPABASE_KEY = 'sb_publishable_Nn7dC0a9TIq7P6Pnwb7y7A_g0m0PnCW';      // anon public key
+const SUPABASE_URL = '';      // e.g. https://xxxx.supabase.co
+const SUPABASE_KEY = '';      // anon public key
 /* Public anon/publishable key only. NEVER paste the Supabase service_role key. */
 
 const $ = s => document.querySelector(s);
@@ -500,6 +500,12 @@ const BF = {
 };
 function bulkEdit(a) {
   const S = selOf(a); if (!S.size) return alert('Select at least one row first');
+  if (a === 'orders') {
+    const picked = db.orders.filter(o => [...S].some(id => String(id) === String(o.id)));
+    if (picked.some(o => o.status === 'Cancelled')) return alert('Cancelled sales cannot be edited. Deselect them first.');
+    if (picked.length === 1) return editO(picked[0].id);
+    return bulkCorrectOrders(picked);
+  }
   const F = BF[a];
   form('Edit ' + S.size + ' selected (blank = keep as is)', F.map(f => f.o ? { k: f.k, l: f.l, t: 'select', o: [NC, ...f.o] } : { k: f.k, l: f.l, t: f.t || 'text' }), {}, r => {
     db[a].filter(x => S.has(x.id)).forEach(x => F.forEach(f => {
@@ -902,6 +908,7 @@ function receiptMarkup(o) {
   const name=esc(o.customer||'Walk-in'), when=esc(o.createdAt ? new Date(o.createdAt).toLocaleString('en-MY') : o.date);
   return `<div class="receipt"><h2 style="margin:0">Two Tales</h2><p>Official sale receipt<br>Kuching, Sarawak, Malaysia</p>
   <div class="receipt-line"></div><p><b>Receipt #${esc(o.no)}</b> · ${when}<br>Staff: ${esc(sellerName(o))}<br>Customer: ${name}<br>Payment: ${esc(o.payment)} · ${esc(o.status)}</p>
+  ${o.correctionCount?`<p style="font-weight:bold">CORRECTED RECEIPT · Revision ${esc(o.correctionCount)}<br><small>Last corrected: ${esc(new Date(o.correctedAt).toLocaleString('en-MY'))}</small></p>`:''}
   <div class="receipt-line"></div>${(o.items||[]).map(i=>`<div class="receipt-row"><span>${esc(i.name)}<br><small>${esc(i.qty)} × ${RM(i.price)}</small></span><b>${RM(Number(i.qty)*Number(i.price))}</b></div>`).join('')}
   <div class="receipt-line"></div><div class="receipt-row"><span>Subtotal</span><b>${RM(s)}</b></div>
   <div class="receipt-row"><span>Discount</span><b>−${RM(o.discount)}</b></div>
@@ -927,9 +934,10 @@ function showReceipt(o) {
 /* ---------- orders ---------- */
 function orders() {
   const L=db.orders.slice().reverse();
-  return `<h2>Orders &amp; Sales</h2><div class="card"><div class="row"><button class="btn p" onclick="editO()">+ New manual order</button><input style="max-width:260px;margin:0" type="search" placeholder="Find order, customer, staff..." oninput="filterOrderRows(this.value)"><span class="mut">Completed POS orders are immutable; void with a refund record instead of deleting.</span></div>${bulk('orders')}
+  const selected=selOf('orders');
+  return `<h2>Orders &amp; Sales</h2><div class="card"><div class="row"><button class="btn p" onclick="editO()">+ New manual order</button><input style="max-width:260px;margin:0" type="search" placeholder="Find order, customer, staff..." oninput="filterOrderRows(this.value)"><span class="mut">Select any active order (cancelled sales are locked). Completed POS corrections require a reason and are saved to an audit log.</span></div>${bulk('orders')}
   ${tbl(['#','Date','Customer','Seller','Items','Qty','Total','Paid','Payment','Balance','Status','Actions'],L.map(o=>[o.no,esc(o.date),esc(o.customer),esc(sellerName(o)),esc((o.items||[]).map(i=>i.name+' x'+i.qty).join(', ')),qtyOf(o),RM(o.total),RM(o.paid),esc(o.payment),RM(Math.max(0,o.total-o.paid)),tag(o.status),
-  `${o.requestId?`<button class="btn" onclick="printReceipt(${o.id})">Receipt</button> ${o.status!=='Cancelled'?`<button class="btn d" onclick="voidSale(${o.id})">Void &amp; refund</button>`:''}`:`<button class="btn" onclick="${o.requestId?'printReceipt':'editO'}(${o.id})">${o.requestId?'Receipt':'Edit'}</button> <button class="btn d" onclick="del('orders',${o.id})">Remove</button>`}`]),{a:'orders',ids:L.map(o=>o.requestId?null:o.id)})}</div>`;
+  `${o.status!=='Cancelled'?`<button class="btn p" onclick="editO(${o.id})">${o.requestId?'Correct sale':'Edit'}</button>`:''} ${o.requestId?`<button class="btn" onclick="printReceipt(${o.id})">Receipt</button> <button class="btn" onclick="showSaleCorrectionHistory(${o.id})">History</button> ${o.status!=='Cancelled'?`<button class="btn d" onclick="voidSale(${o.id})">Void &amp; refund</button>`:''}`:`<button class="btn d" onclick="del('orders',${o.id})">Remove</button>`}`]),{a:'orders',ids:L.map(o=>o.status==='Cancelled'?null:o.id)})}</div>`;
 }
 function filterOrderRows(q) {const text=q.trim().toLowerCase();document.querySelectorAll('#app tbody tr').forEach(el=>{el.hidden=!el.textContent.toLowerCase().includes(text);});}
 async function voidSale(id) {
@@ -946,35 +954,161 @@ async function voidSale(id) {
   if(data?.missingStockItems) alert('Order voided and refund recorded, but '+data.missingStockItems+' stock item(s) no longer exist. Reconcile inventory manually.');
   else toast('Order voided, refund recorded, stock & points restored');
 }
+// Protect finalized POS orders: only the audited server RPC may change them.
+let correctionBusy=false, correctionRetry=null;
+function correctionCustomerOptions(selectedId, keep=false) {
+  return `${keep?'<option value="__keep__">— Keep existing customer —</option>':''}<option value="" ${String(selectedId??'')===''&&!keep?'selected':''}>Walk-in / No member</option>${db.customers.map(c=>`<option value="${esc(c.id)}" ${String(c.id)===String(selectedId)&&!keep?'selected':''}>${esc(c.name)} · ${esc(c.phone||'no phone')}</option>`).join('')}`;
+}
+function correctionSellerOptions(selectedId, keep=false) {
+  return `${keep?'<option value="__keep__">— Keep existing staff —</option>':''}<option value="" ${String(selectedId??'')===''&&!keep?'selected':''}>Unassigned</option>${db.staff.map(x=>`<option value="${esc(x.id)}" ${String(x.id)===String(selectedId)&&!keep?'selected':''}>${esc(x.name)}${x.status==='Inactive'?' (inactive)':''}</option>`).join('')}`;
+}
+function editFinalSale(id){
+  const o=db.orders.find(x=>String(x.id)===String(id));
+  if(!o || !o.requestId || o.status==='Cancelled') return alert('Completed POS sale not found.');
+  if(!cloudReady || cloudFailed) return alert('Connect to Supabase and resolve pending saves before correcting a sale.');
+  const dType=o.discountType||'fixed';
+  const dValue=o.discountValue!=null?o.discountValue:(o.discount||0);
+  $('#modal').innerHTML=`<div class="box product-editor"><h3>Correct completed sale #${esc(o.no)}</h3>
+    <p class="mut">The original POS sale remains traceable. Product quantities, stock deductions and voucher claims are not changed by this correction.</p>
+    <div class="grid2"><label>Customer<select id="corr-customer">${correctionCustomerOptions(o.customerId)}</select></label>
+    <label>Sold by<select id="corr-seller">${correctionSellerOptions(o.sellerId)}</select></label>
+    <label>Sale date<input id="corr-date" type="date" value="${esc(o.date||today())}"></label>
+    <label>Due date<input id="corr-due" type="date" value="${esc(o.due||o.date||today())}"></label></div>
+    <h3>Item selling prices</h3><div class="card" style="box-shadow:none;margin-bottom:8px">
+    ${(o.items||[]).map((i,n)=>`<div class="row" style="align-items:center;justify-content:space-between"><span style="flex:2">${esc(i.name)} <small class="mut">× ${esc(i.qty)} · Quantity locked</small></span><label style="min-width:130px;flex:1;margin:0">Unit price (RM)<input class="corr-item-price" data-index="${n}" type="number" min="0" step="0.01" value="${esc(i.price)}" oninput="previewCorrectedSale()"></label></div>`).join('')}</div>
+    <div class="grid2"><label>Discount type<select id="corr-discount-type" onchange="previewCorrectedSale()"><option value="fixed" ${dType==='fixed'?'selected':''}>Fixed RM</option><option value="percent" ${dType==='percent'?'selected':''}>Percentage %</option></select></label>
+    <label>Discount value<input id="corr-discount-value" type="number" min="0" step="0.01" value="${esc(dValue)}" oninput="previewCorrectedSale()"></label>
+    <label>Payment method<select id="corr-payment" onchange="previewCorrectedSale()"><option ${o.payment==='Cash'?'selected':''}>Cash</option><option ${o.payment==='QR PAY'?'selected':''}>QR PAY</option></select></label>
+    <label>Cash received (if cash)<input id="corr-tendered" type="number" min="0" step="0.01" value="${esc(o.payment==='Cash'?(o.tendered??o.paid):o.paid)}"></label></div>
+    <div class="bill"><div><span>Original sale total</span><strong>${RM(o.total)}</strong></div><div><span>Previously applied voucher</span><strong>${RM(o.voucherDiscount||0)}</strong></div><div class="grand"><span>Corrected total</span><strong id="corr-preview">${RM(o.total)}</strong></div><p class="mut" id="corr-diff" style="margin:5px 0;font-size:12px"></p></div>
+    <label>Receipt note<textarea id="corr-notes" rows="2" maxlength="1000">${esc(o.notes||'')}</textarea></label>
+    <label>Reason for correction (required)<textarea id="corr-reason" rows="2" maxlength="500" placeholder="Example: Staff selected wrong member; item charged RM25 instead of RM20"></textarea></label>
+    <label style="font-size:12px"><input type="checkbox" id="corr-settled" style="width:auto;display:inline-block"> I verified and settled any additional payment or refund with the customer.</label>
+    <div class="row"><button id="corr-submit" data-order-id="${o.id}" class="btn p" onclick="submitFinalSaleCorrection(${o.id})">Save correction</button><button class="btn" onclick="closeM()">Cancel</button></div>
+  </div>`;
+  $('#modal').style.display='flex';previewCorrectedSale();
+}
+function correctedTotalPreview(o) {
+  const prices=[...document.querySelectorAll('.corr-item-price')].map(e=>Number(e.value));
+  if(prices.length!==(o.items||[]).length || prices.some((p,i)=>!Number.isFinite(p)||p<0||!Number.isInteger(Math.round(p*100))||Math.abs(p*100-Math.round(p*100))>1e-6))return null;
+  const sub=prices.reduce((acc,p,i)=>acc+p*Number(o.items[i].qty||0),0);
+  const dval=Number($('#corr-discount-value').value), type=$('#corr-discount-type').value;
+  if(!Number.isFinite(dval)||dval<0||(type==='percent'&&dval>100))return null;
+  const discount=type==='percent'?Math.round(sub*dval)/100:dval;
+  const total=Math.round((sub-discount-Number(o.voucherDiscount||0)-Number(o.redeemedPoints||0)/10)*100)/100;
+  return Number.isFinite(total)&&total>=0?{prices,total}:null;
+}
+function previewCorrectedSale(){
+  const btn=$('#corr-submit'); if(!btn)return;
+  const sale=db.orders.find(x=>String(x.id)===String(btn.dataset.orderId));if(!sale)return;
+  const v=correctedTotalPreview(sale);
+  $('#corr-preview').textContent=v?RM(v.total):'Check prices / discount';
+  $('#corr-diff').textContent=v?(Math.abs(v.total-Number(sale.total))<.005?'No amount difference':`${v.total>Number(sale.total)?'Additional payment':'Refund'}: ${RM(Math.abs(v.total-Number(sale.total)))}`):'Invalid values';
+}
+async function applySaleCorrections(changes,reason){
+  if(correctionBusy)return false;
+  if(!cloudReady||cloudFailed)return alert('Cloud is not ready. Refresh and check previous saves.'),false;
+  const signature=JSON.stringify({changes,reason});
+  if(correctionRetry && correctionRetry.signature!==signature)return alert('A previous correction may still be processing. Verify History / refresh before making another correction.'),false;
+  if(!correctionRetry)correctionRetry={signature,requestId:crypto.randomUUID?crypto.randomUUID():`${Date.now()}-${Math.random()}-${Math.random()}`};
+  correctionBusy=true;
+  try{
+    await cloudQueue;
+    if(cloudFailed)throw new Error('An earlier save failed. Export recovery and reload.');
+    const {data,error}=await sb.rpc('tt_correct_sales',{expected_version:cloudVersion,changes,correction_reason:reason,request_id:correctionRetry.requestId});
+    if(error){correctionRetry=null;throw error;}
+    const {data:latest,error:readError}=await sb.from('business_state').select('payload,version').eq('user_id',cloudUser.id).single();
+    if(readError)throw new Error('Correction may have succeeded but refresh failed. Check History before retrying: '+readError.message);
+    db=upgradeDb(latest.payload);cloudVersion=latest.version;correctionRetry=null;
+    SEL.orders=new Set();closeM();go('orders');toast(data?.alreadyProcessed?'Existing correction confirmed':'Sale correction saved and audited');return true;
+  }catch(e){alert('Correction not confirmed: '+e.message+'\nIf it might have saved, refresh cloud records and inspect History before trying again.');return false;}
+  finally{correctionBusy=false;}
+}
+async function submitFinalSaleCorrection(id){
+  const o=db.orders.find(x=>String(x.id)===String(id));if(!o)return;
+  const calc=correctedTotalPreview(o);if(!calc)return alert('Check item prices and discount. Use valid RM amounts.');
+  const reason=$('#corr-reason').value.trim();if(reason.length<5)return alert('Enter a reason (at least 5 characters).');
+  const cashReceived=Number($('#corr-tendered').value);
+  if($('#corr-payment').value==='Cash'&&(!Number.isFinite(cashReceived)||cashReceived<calc.total))return alert('Cash received must cover the corrected total.');
+  if(Math.abs(calc.total-Number(o.total))>=.005&&!$('#corr-settled').checked)return alert('Confirm that the payment difference was settled before saving.');
+  const patch={customerId:$('#corr-customer').value||null,sellerId:$('#corr-seller').value||null,
+    date:$('#corr-date').value,due:$('#corr-due').value,payment:$('#corr-payment').value,
+    itemPrices:calc.prices,discountType:$('#corr-discount-type').value,discountValue:Number($('#corr-discount-value').value),
+    tendered:$('#corr-payment').value==='Cash'?cashReceived:0,notes:$('#corr-notes').value,
+    settled:$('#corr-settled').checked};
+  await applySaleCorrections([{orderId:String(id),patch}],reason);
+}
+function bulkCorrectOrders(selectedOrders){
+  if(!selectedOrders.length)return alert('Select orders first');
+  if(selectedOrders.length>50)return alert('Select up to 50 orders per correction batch.');
+  const posCount=selectedOrders.filter(o=>o.requestId).length;
+  $('#modal').innerHTML=`<div class="box product-editor"><h3>Edit ${selectedOrders.length} selected sales</h3>
+    <p class="mut">For bulk edits, change shared staff, customer, payment method, or dates. To change an item price or discount, select one sale and use Correct Sale. All edits are recorded with a reason.</p>
+    <p class="mut">${posCount} completed POS sale(s), ${selectedOrders.length-posCount} manual order(s).</p>
+    <label>Change salesperson<select id="bulk-corr-seller"><option value="__keep__">— Keep existing salesperson —</option><option value="">Unassigned</option>${db.staff.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label>
+    <label>Change customer<select id="bulk-corr-customer"><option value="__keep__">— Keep existing customer —</option><option value="">Walk-in</option>${db.customers.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${esc(c.phone||'no phone')}</option>`).join('')}</select></label>
+    <label>Change payment method<select id="bulk-corr-payment"><option value="__keep__">— Keep existing payment method —</option><option>Cash</option><option>QR PAY</option></select></label>
+    <label>Correction reason (required)<textarea id="bulk-corr-reason" rows="3" maxlength="500" placeholder="Why are these sales being updated?"></textarea></label>
+    <div class="row"><button class="btn p" id="bulk-corr-submit" onclick="submitBulkSalesCorrection()">Save selected corrections</button><button class="btn" onclick="closeM()">Cancel</button></div></div>`;
+  $('#modal').dataset.orderIds=JSON.stringify(selectedOrders.map(o=>String(o.id)));
+  $('#modal').style.display='flex';
+}
+async function submitBulkSalesCorrection(){
+  const orderIds=JSON.parse($('#modal').dataset.orderIds||'[]');
+  const reason=$('#bulk-corr-reason').value.trim();if(reason.length<5)return alert('Add a correction reason (at least 5 characters).');
+  const patch={};
+  for(const [field,element] of [['sellerId','#bulk-corr-seller'],['customerId','#bulk-corr-customer'],['payment','#bulk-corr-payment']]){
+    const v=$(element).value;if(v!=='__keep__')patch[field]=v||null;
+  }
+  if(!Object.keys(patch).length)return alert('Choose at least one shared field to update.');
+  // The server validates member vouchers and loyalty balances; a conflicting batch is rejected atomically.
+  await applySaleCorrections(orderIds.map(orderId=>({orderId,patch})),reason);
+}
+async function showSaleCorrectionHistory(id){
+  if(!cloudReady||!sb)return alert('Sign in to view the correction history.');
+  $('#modal').innerHTML='<div class="box product-editor"><h3>Sale correction history</h3><p class="mut">Loading audit entries…</p><button class="btn" onclick="closeM()">Close</button></div>';
+  $('#modal').style.display='flex';
+  const {data,error}=await sb.from('tt_sale_corrections').select('reason,corrected_at,previous_sale,corrected_sale').eq('order_id',String(id)).order('corrected_at',{ascending:false}).limit(50);
+  if(error){$('#modal').innerHTML=`<div class="box"><h3>Correction history</h3><p class="error-panel">${esc(error.message)}. Run the V3.5 migration before using this feature.</p><button class="btn" onclick="closeM()">Close</button></div>`;return;}
+  $('#modal').innerHTML=`<div class="box product-editor"><h3>Sale #${esc(db.orders.find(o=>String(o.id)===String(id))?.no||id)} — correction history</h3>
+    ${data.length?data.map(r=>`<div class="card" style="box-shadow:none"><b>${esc(new Date(r.corrected_at).toLocaleString())}</b><p>${esc(r.reason)}</p><p class="mut">Customer: ${esc(r.previous_sale?.customer||'—')} → ${esc(r.corrected_sale?.customer||'—')}<br>Seller: ${esc(r.previous_sale?.sellerName||'—')} → ${esc(r.corrected_sale?.sellerName||'—')}<br>Total: ${RM(r.previous_sale?.total)} → ${RM(r.corrected_sale?.total)}<br>Payment: ${esc(r.previous_sale?.payment||'—')} → ${esc(r.corrected_sale?.payment||'—')}</p></div>`).join(''):'<p class="mut">No saved corrections for this order.</p>'}
+    <button class="btn" onclick="closeM()">Close</button></div>`;
+}
 function editO(id, preset) {
   const back = ctxCust;
-  const o = db.orders.find(x => x.id === id) || {};
-  if (o.requestId) return printReceipt(id); // finalized POS orders must be voided, not edited
-  const v = { ...o, sellerChoice: o.sellerId != null ? String(o.sellerId) : (id ? '' : activeSeller), customer: o.customer || preset, items: (o.items || []).map(i => `${i.name} | ${i.qty} | ${i.price}`).join('\n'), date: o.date || today(), due: o.due || today() };
-  form(id ? 'Edit order' : 'New order', [
-    { k: 'customer', l: 'Customer', t: 'select', o: ['Walk-in', ...db.customers.map(c => c.name)] },
-    { k: 'sellerChoice', l: 'Sales staff', t: 'select', o: ['', ...sellerOptions(o.sellerId).map(x => x.id)] , labels: Object.fromEntries(sellerOptions(o.sellerId).map(x => [x.id, x.name])) },
-    { k: 'date', l: 'Order date', t: 'date' }, { k: 'due', l: 'Due / delivery date', t: 'date' },
-    { k: 'items', l: 'Items (one per line: name | qty | price)', t: 'area' },
-    { k: 'paid', l: 'Amount paid', t: 'number' }, { k: 'payment', l: 'Payment', t: 'select', o: ['Cash', 'QR PAY'] },
-    { k: 'status', l: 'Status', t: 'select', o: ['Pending', 'Completed', 'Cancelled'] }], v, r => {
-    r.items = r.items.split('\n').map(l => l.split('|').map(x => x.trim())).filter(p => p[0]).map(p => {
-      const pr = db.products.find(x => x.name.toLowerCase() === p[0].toLowerCase());
-      return { name: p[0], qty: parseFloat(p[1]) || 1, price: p[2] !== undefined && p[2] !== '' ? parseFloat(p[2]) : (pr ? pr.price : 0), cost: pr ? pr.cost : 0 };
-    });
-    if (r.items.some(i=>!Number.isFinite(i.qty)||i.qty<=0||!Number.isFinite(i.price)||i.price<0)) return alert('Enter valid item quantities and prices');
-    if (!Number.isFinite(Number(r.paid)) || r.paid<0) return alert('Amount paid cannot be negative');
-    const selected = getSeller(r.sellerChoice);
-    // Preserve a name snapshot for past sales, even if the staff profile is later removed.
-    r.sellerId = selected ? selected.id : null;
-    r.sellerName = selected ? selected.name : 'Unassigned';
-    delete r.sellerChoice;
-    r.total = r.items.reduce((a, i) => a + i.qty * i.price, 0);
-    const matches=db.customers.filter(c => c.name===r.customer);
-    r.customerId = matches.length===1?matches[0].id:null;
-    if (Number(r.paid)>r.total) return alert('Paid amount cannot exceed the order total');
-    if (id) Object.assign(o, r); else { Object.assign(o, { id: uid(), no: nextNo() }, r); db.orders.push(o); }
-    syncCash(o); save(); go(page === 'cal' || page === 'cust' ? page : 'orders'); if (back) custOrders(back);
+  const o=db.orders.find(x => x.id === id) || {};
+  if(o.requestId) return editFinalSale(id);
+  const defaultCustomerId=o.customerId!=null?String(o.customerId):(db.customers.filter(c=>c.name===o.customer).length===1?String(db.customers.find(c=>c.name===o.customer).id):'');
+  const v={...o,customerChoice:defaultCustomerId,sellerChoice:o.sellerId!=null?String(o.sellerId):(id?'':activeSeller),
+    items:(o.items||[]).map(i=>`${i.name} | ${i.qty} | ${i.price}`).join('\n'),date:o.date||today(),due:o.due||today(),
+    discountType:o.discountType||'fixed',discountValue:o.discountValue!=null?o.discountValue:(o.discount||0)};
+  form(id?'Edit manual order':'New manual order',[
+    {k:'customerChoice',l:'Customer',t:'select',o:['',...db.customers.map(c=>String(c.id))],labels:{'':'Walk-in / No member',...Object.fromEntries(db.customers.map(c=>[String(c.id),`${c.name} · ${c.phone||'no phone'}`]))}},
+    {k:'sellerChoice',l:'Sales staff',t:'select',o:['',...db.staff.map(s=>String(s.id))],labels:Object.fromEntries(db.staff.map(s=>[String(s.id),s.name]))},
+    {k:'date',l:'Order date',t:'date'},{k:'due',l:'Due / delivery date',t:'date'},
+    {k:'items',l:'Items (one per line: name | qty | selling price)',t:'area'},
+    {k:'discountType',l:'Discount type',t:'select',o:['fixed','percent'],labels:{fixed:'Fixed RM',percent:'Percentage %'}},
+    {k:'discountValue',l:'Discount amount or %',t:'number'},
+    {k:'paid',l:'Amount paid',t:'number'},
+    {k:'payment',l:'Payment',t:'select',o:['Cash','QR PAY']},
+    {k:'status',l:'Status',t:'select',o:['Pending','Completed','Cancelled']}
+  ],v,r=>{
+    const lines=r.items.split('\n').map(l=>l.split('|').map(x=>x.trim())).filter(p=>p[0]);
+    if(!lines.length)return alert('Add at least one item');
+    r.items=lines.map(p=>{const pr=db.products.find(x=>x.name.toLowerCase()===p[0].toLowerCase());return {name:p[0],qty:Number(p[1]),price:p[2]!==undefined&&p[2]!==''?Number(p[2]):(pr?Number(pr.price):0),cost:pr?Number(pr.cost)||0:0};});
+    if(r.items.some(i=>!Number.isFinite(i.qty)||i.qty<=0||!Number.isFinite(i.price)||i.price<0))return alert('Enter valid quantities and prices');
+    const member=db.customers.find(c=>String(c.id)===String(r.customerChoice));
+    const seller=getSeller(r.sellerChoice);r.customerId=member?member.id:null;r.customer=member?member.name:'Walk-in';
+    r.sellerId=seller?seller.id:null;r.sellerName=seller?seller.name:'Unassigned';
+    delete r.customerChoice;delete r.sellerChoice;
+    r.subtotal=Math.round(r.items.reduce((acc,i)=>acc+i.qty*i.price,0)*100)/100;
+    if(!Number.isFinite(r.discountValue)||r.discountValue<0||(r.discountType==='percent'&&r.discountValue>100))return alert('Discount must be valid (0–100% for percentage)');
+    r.discount=Math.round((r.discountType==='percent'?r.subtotal*r.discountValue/100:r.discountValue)*100)/100;
+    if(r.discount>r.subtotal)return alert('Discount cannot exceed subtotal');
+    r.total=Math.round((r.subtotal-r.discount)*100)/100;
+    if(!Number.isFinite(r.paid)||r.paid<0||r.paid>r.total)return alert('Amount paid must be between RM0 and the order total');
+    if(id)Object.assign(o,r);else{Object.assign(o,{id:uid(),no:nextNo()},r);db.orders.push(o);}
+    syncCash(o);save();go(page==='cal'||page==='cust'?page:'orders');if(back)custOrders(back);
   });
 }
 
