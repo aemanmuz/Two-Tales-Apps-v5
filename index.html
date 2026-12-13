@@ -186,6 +186,10 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 .enquiry-empty{padding:16px;border:1px dashed var(--bd);border-radius:14px;color:var(--mut);background:color-mix(in srgb,var(--bg) 80%,transparent)}
 @media(max-width:760px){.enquiry-tools{grid-template-columns:1fr 1fr}.enquiry-tools label:nth-child(3){grid-column:1/-1}.enquiry-tools .btn:last-child{grid-column:1/-1}}
 /* V3.4 - member lookup and quick registration (original site fonts/colors) */
+.pos-customer-actions{align-items:flex-end;margin:10px 0;gap:8px}
+.pos-customer-actions label{flex:1 1 130px;min-width:0;margin:0}
+.pos-customer-actions .btn{flex:0 0 auto;margin:0;min-height:40px}
+@media(max-width:420px){.pos-customer-actions .btn{flex:1 1 100%}}
 .pos-member-lookup{padding:12px;border:1px solid var(--bd);background:color-mix(in srgb,var(--pri) 5%,var(--card));border-radius:14px;margin:10px 0}
 .pos-member-lookup label{margin:0 0 7px}
 .pos-member-results{margin-top:8px;max-height:230px;overflow:auto;border:1px solid var(--bd);border-radius:10px;background:var(--card)}
@@ -244,8 +248,8 @@ tbody tr:has(.ck:checked){background:color-mix(in srgb,var(--pri) 15%,transparen
 
 <script>
 /* ===== SUPABASE CONFIG: fill both values before opening the app ===== */
-const SUPABASE_URL = 'https://hntdmbezophnnqjycxns.supabase.co';      // e.g. https://xxxx.supabase.co
-const SUPABASE_KEY = 'sb_publishable_Nn7dC0a9TIq7P6Pnwb7y7A_g0m0PnCW';      // anon public key
+const SUPABASE_URL = '';      // e.g. https://xxxx.supabase.co
+const SUPABASE_KEY = '';      // anon public key
 /* Public anon/publishable key only. NEVER paste the Supabase service_role key. */
 
 const $ = s => document.querySelector(s);
@@ -695,7 +699,7 @@ function posMemberResultsMarkup(){
   const q=String(posMemberSearchQuery||'').trim();
   if(!q) return '<div class="pos-member-empty">Start typing a member name or phone number to find an existing member.</div>';
   const matches=posMemberMatches();
-  if(!matches.length) return '<div class="pos-member-empty">No matching member. Check the spelling or register a new member below.</div>';
+  if(!matches.length) return '<div class="pos-member-empty">No matching member. Check the spelling or use Register member above.</div>';
   return matches.map(c=>`<button type="button" class="pos-member-hit" role="option" onclick="selectPosMember(${c.id})"><span><b>${esc(c.name)}</b><br><small>${esc(c.phone||'No phone recorded')}</small></span><small>${customerPoints(c)} pts</small></button>`).join('');
 }
 function updatePosMemberSearch(value){
@@ -726,7 +730,6 @@ function posMemberMarkup(customer){
   return `<div class="pos-member-lookup"><label for="pos-member-search"><strong>Find member by name or phone</strong></label>
     <input id="pos-member-search" type="search" autocomplete="off" value="${esc(posMemberSearchQuery)}" placeholder="Type name or phone number…" oninput="updatePosMemberSearch(this.value)" aria-controls="pos-member-results" aria-label="Search existing members by name or phone">
     <div id="pos-member-results" class="pos-member-results" role="listbox">${posMemberResultsMarkup()}</div>
-    <button type="button" class="btn" onclick="openMemberRegistration('pos')">+ Register new member</button>
   </div>`;
 }
 
@@ -744,7 +747,8 @@ function pos() {
   <div class="seller-panel"><strong>Sales staff on duty</strong><div class="mut" style="font-size:12px">Required for every checkout.</div>
   <label>Seller<select onchange="changeSeller(this.value)"><option value="">— Select sales staff —</option>${sellerOptions().map(x=>`<option value="${esc(x.id)}" ${String(activeSeller)===x.id?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>
   ${!db.staff.some(x=>x.status==='Active')?`<p class="mut">No active staff. <button class="btn" onclick="go('staff')">Register staff</button></p>`:''}</div>
-  <label>Customer<select onchange="changePosCustomerType(this.value)"><option ${ctype==='Walk-in'?'selected':''}>Walk-in</option><option ${ctype==='Member'?'selected':''}>Member</option></select></label>
+  <div class="row pos-customer-actions"><label for="pos-customer-type">Customer<select id="pos-customer-type" onchange="changePosCustomerType(this.value)"><option ${ctype==='Walk-in'?'selected':''}>Walk-in</option><option ${ctype==='Member'?'selected':''}>Member</option></select></label>
+  <button type="button" id="pos-register-member" class="btn p" ${checkoutBusy||retrySale||memberRegisterBusy?'disabled':''} onclick="openMemberRegistration('pos')">+ Register member</button></div>
   ${ctype==='Member'?`${posMemberMarkup(customer)}
   ${customer?`<div class="loyalty-panel">★ ${esc(customer.name)} · <b>${customerPoints(customer)}</b> points available <small>Earn 1 point per RM1 paid · Redeem for gifts or reward vouchers (not cash)</small></div>`:''}`:''}
   ${tbl(['Item','Qty','Total',''],cart.map((c,i)=>[esc(c.name),`<button class="btn" onclick="qty(${i},-1)">−</button> ${c.qty} <button class="btn" onclick="qty(${i},1)">+</button>`,RM(c.price*c.qty),`<button class="btn d" onclick="if(retrySale){posFailure('Check the pending checkout first')}else{cart.splice(${i},1);go('pos')}">×</button>`]))}
@@ -878,7 +882,7 @@ async function checkout() {
     date:today(), payment:pm,discountType,discountValue:Number(discountValue)||0,voucherId:selectedVoucher||null,voucherClaimId:selectedVoucherClaim||null,redeemPoints:0,cashReceived:Number(tender)||0,qrConfirmed,notes:saleNotes};
   if(retrySale.payload) sale=retrySale.payload; else retrySale.payload=sale;
   checkoutBusy=true; posError='';
-  const button=$('#checkout-btn'); if(button){button.disabled=true;button.textContent='Verifying and saving…';}
+  const button=$('#checkout-btn'); if(button){button.disabled=true;button.textContent='Verifying and saving…';} const registerButton=$('#pos-register-member');if(registerButton)registerButton.disabled=true;
   try {
     await cloudQueue;
     if(cloudFailed) throw new Error('A previous save failed. Export a backup and refresh before checkout.');
@@ -896,7 +900,7 @@ async function checkout() {
     toast(data.alreadyProcessed?'Existing transaction confirmed':'Sale #'+confirmed.no+' saved to cloud');
   } catch(e) {
     posFailure('Checkout not confirmed: '+e.message+'. The cart is retained. Check Orders / refresh cloud before retrying.');
-  } finally { checkoutBusy=false; if(posError && page==='pos') go('pos'); const b=$('#checkout-btn');if(b){b.disabled=false;b.textContent='✓ Complete sale';} }
+  } finally { checkoutBusy=false; if(posError && page==='pos') go('pos'); const b=$('#checkout-btn');if(b){b.disabled=false;b.textContent='✓ Complete sale';} const registerButton=$('#pos-register-member');if(registerButton)registerButton.disabled=!!(retrySale||memberRegisterBusy); }
 }
 function posFailure(msg) {posError=msg; if(cloudReady&&page==='pos'&&!checkoutBusy) go('pos'); else toast(msg);}
 function syncCash(o) {
@@ -1275,6 +1279,8 @@ function exportStaffReports(){
 let memberRegisterBusy=false, memberRegistrationOrigin='cust';
 const membershipTermsVersion='2026-12-membership-v1';
 function openMemberRegistration(origin='cust'){
+  if(memberRegisterBusy) return;
+  if(checkoutBusy) return toast('Wait for checkout to finish before registering a member.');
   if(!cloudReady||cloudFailed) return alert('Cloud is not ready. Connect before registering a member.');
   if(retrySale) return posFailure('Verify the pending checkout before registering a member.');
   memberRegistrationOrigin=origin==='pos'?'pos':'cust';
@@ -1287,7 +1293,7 @@ function openMemberRegistration(origin='cust'){
       <label class="member-consent"><input class="ck" id="member-reg-consent" type="checkbox" required><span><b>Terms &amp; conditions *</b><br>I agree to Two Tales collecting and using my name and phone number to manage my membership, link purchases, and administer loyalty points and rewards.</span></label>
       <p class="member-register-note">Staff should explain these terms to the customer and tick only with their agreement. This text is a starter notice; confirm your company's final membership/privacy terms before live registration.</p>
       <p id="member-register-error" class="member-error" role="alert"></p>
-      <div class="row"><button class="btn p" id="member-register-submit" type="submit">Register member</button><button class="btn" type="button" onclick="closeM()">Cancel</button></div>
+      <div class="row"><button class="btn p" id="member-register-submit" type="submit">Register member</button><button class="btn" id="member-register-cancel" type="button" onclick="if(!memberRegisterBusy)closeM()">Cancel</button></div>
     </form>
   </div>`;
   $('#modal').style.display='flex';
@@ -1308,7 +1314,8 @@ async function registerMember(){
   if(!cloudReady||cloudFailed) return fail('Cloud is not ready. Please reconnect before registering.');
   if(db.customers.some(c=>normalizedMemberPhone(c.phone)===normalizedMemberPhone(phone))) return fail('This phone number is already registered. Search for the existing member instead.');
   memberRegisterBusy=true;
-  const submit=$('#member-register-submit');
+  const submit=$('#member-register-submit'), cancel=$('#member-register-cancel');
+  if(cancel)cancel.disabled=true;
   if(submit){submit.disabled=true;submit.textContent='Saving member…';}
   try{
     // Check pending saves before adding to the next cloud snapshot.
@@ -1321,11 +1328,11 @@ async function registerMember(){
     if(!saved) return fail('Member registration was not confirmed saved. Check cloud status and recovery data before retrying.');
     const goBack=memberRegistrationOrigin;
     closeM();
-    if(goBack==='pos'){ctype='Member';cmem=String(customer.id);selectedVoucher='';selectedVoucherClaim='';posMemberSearchQuery='';go('pos');}
+    if(goBack==='pos'){ctype='Member';cmem=String(customer.id);selectedVoucher='';selectedVoucherClaim='';qrConfirmed=false;posMemberSearchQuery='';go('pos');}
     else {custSearchMode='name';custSearchQuery=customer.name;custSearchSelected=String(customer.id);go('cust');}
     toast('Member registered successfully');
   }catch(e){fail('Registration not confirmed: '+e.message);}
-  finally{memberRegisterBusy=false;if(submit?.isConnected){submit.disabled=false;submit.textContent='Register member';}}
+  finally{memberRegisterBusy=false;if(submit?.isConnected){submit.disabled=false;submit.textContent='Register member';}if(cancel?.isConnected)cancel.disabled=false;const posRegister=$('#pos-register-member');if(posRegister)posRegister.disabled=!!(checkoutBusy||retrySale);}
 }
 
 /* ---------- customers ---------- */
